@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Analizador de Riesgo BTC</title>
+    <!-- TailwindCSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            50: '#f0f9ff', 100: '#e0f2fe', 200: '#bae6fd', 300: '#7dd3fc', 400: '#38bdf8',
+                            500: '#0ea5e9', 600: '#0284c7', 700: '#0369a1', 800: '#075985', 900: '#0c4a6e'
+                        },
+                    },
+                    boxShadow: {
+                        soft: '0 10px 30px rgba(2,132,199,.12)'
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- Icons -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/tabler-icons.min.css">
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <!-- D3.js -->
+    <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+    <style>
+        html {
+            scroll-behavior: smooth;
+        }
+
+        .glass {
+            backdrop-filter: blur(8px);
+            background: rgba(255, 255, 255, .7);
+        }
+
+        .card {
+            @apply bg-white rounded-2xl shadow-soft p-5;
+        }
+
+        .pill {
+            @apply inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium;
+        }
+
+        .grid-auto-fit {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+            gap: 1rem;
+        }
+
+        .gradient {
+            background: linear-gradient(135deg, #0ea5e9 0%, #7c3aed 100%);
+        }
+
+        /* Tooltip for graph */
+        .tooltip {
+            position: absolute;
+            pointer-events: none;
+            padding: .4rem .55rem;
+            font-size: .8rem;
+            border-radius: .5rem;
+            background: rgba(17, 24, 39, .9);
+            color: #fff;
+        }
+    </style>
+</head>
+
+<body class="min-h-screen bg-slate-50 text-slate-800">
+    <!-- Header -->
+    <header class="gradient text-white">
+        <div class="max-w-7xl mx-auto px-4 py-8 lg:py-12">
+            <div class="flex items-start justify-between gap-4">
+                <div>
+                    <h1 class="text-3xl md:text-4xl font-bold tracking-tight">Analizador de Riesgo para Direcciones
+                        Bitcoin</h1>
+                    <p class="mt-2 text-white/90 max-w-2xl">Introduce una dirección BTC para estimar la probabilidad de
+                        exposición a actores y servicios de riesgo. Visualiza resultados con gráficos, un grafo de
+                        relaciones y un informe descargable.</p>
+                </div>
+                <a href="#demo" class="pill bg-white/20 hover:bg-white/30">Demo rápida</a>
+            </div>
+            <!-- Form -->
+            <div class="mt-6 bg-white/10 rounded-2xl p-4 ring-1 ring-white/20">
+                <form id="scan-form" class="flex flex-col md:flex-row gap-3">
+                    <div class="flex-1">
+                        <label class="sr-only" for="btcAddress">Dirección BTC</label>
+                        <input id="btcAddress" name="btcAddress" required
+                            placeholder="bc1q... o 1BoatSLRHtKNngkdXEeobR76b53LETtpyT"
+                            class="w-full rounded-xl px-4 py-3 text-slate-900 focus:outline-none focus:ring-4 ring-brand-300" />
+                    </div>
+                    <button id="analyzeBtn"
+                        class="rounded-xl px-5 py-3 bg-white text-slate-900 font-semibold hover:bg-slate-100 transition">Analizar</button>
+                    <button id="demoBtn" type="button"
+                        class="rounded-xl px-4 py-3 bg-black/30 text-white hover:bg-black/40">Cargar Demo</button>
+                </form>
+                <p class="text-xs mt-2 text-white/80">Nota: Esta demo usa datos simulados. Para producción, conecta una
+                    API de análisis on‑chain (p. ej., TRM/Chainalysis/Crystal) en <code>providers/analyzers.js</code>.
+                </p>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="max-w-7xl mx-auto px-4 py-8 space-y-8">
+        <!-- Summary Cards -->
+        <section class="grid-auto-fit">
+            <div class="card">
+                <div class="flex items-center justify-between">
+                    <h3 class="font-semibold">Riesgo global</h3>
+                    <i class="ti ti-shield-exclamation text-xl text-amber-500"></i>
+                </div>
+                <div class="mt-2 text-4xl font-bold" id="riskScore">—</div>
+                <p class="mt-2 text-sm text-slate-500">Probabilidad agregada de exposición a actores/servicios de alto
+                    riesgo.</p>
+            </div>
+            <div class="card">
+                <div class="flex items-center justify-between">
+                    <h3 class="font-semibold">Exposición directa</h3>
+                    <i class="ti ti-target text-xl text-blue-500"></i>
+                </div>
+                <div class="mt-2 text-3xl font-bold" id="directExposure">—</div>
+                <p class="mt-2 text-sm text-slate-500">% de interacciones directas con etiquetas de riesgo.</p>
+            </div>
+            <div class="card">
+                <div class="flex items-center justify-between">
+                    <h3 class="font-semibold">Última actividad</h3>
+                    <i class="ti ti-clock text-xl text-emerald-500"></i>
+                </div>
+                <div class="mt-2 text-3xl font-bold" id="lastSeen">—</div>
+                <p class="mt-2 text-sm text-slate-500">Fecha/hora del último movimiento observado.</p>
+            </div>
+            <div class="card">
+                <div class="flex items-center justify-between">
+                    <h3 class="font-semibold">Transacciones</h3>
+                    <i class="ti ti-arrows-exchange-2 text-xl text-purple-500"></i>
+                </div>
+                <div class="mt-2 text-3xl font-bold" id="txCount">—</div>
+                <p class="mt-2 text-sm text-slate-500">Número total de transacciones analizadas.</p>
+            </div>
+        </section>
+
+        <!-- Charts -->
+        <section class="grid md:grid-cols-2 gap-6">
+            <div class="card">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="font-semibold">Distribución por categorías</h3>
+                    <span class="pill bg-amber-100 text-amber-700">Circular</span>
+                </div>
+                <canvas id="pieChart" height="260"></canvas>
+            </div>
+            <div class="card">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="font-semibold">Riesgo vs. Legítimo vs. Desconocido</h3>
+                    <span class="pill bg-sky-100 text-sky-700">Doughnut</span>
+                </div>
+                <canvas id="donutChart" height="260"></canvas>
+            </div>
+        </section>
+
+        <!-- Force Graph -->
+        <section class="card">
+            <div class="flex items-center justify-between mb-3">
+                <h3 class="font-semibold">Grafo de relaciones (simplificado)</h3>
+                <div class="flex gap-2">
+                    <span class="pill bg-rose-100 text-rose-700">Riesgo</span>
+                    <span class="pill bg-emerald-100 text-emerald-700">Legítimo</span>
+                    <span class="pill bg-slate-100 text-slate-700">Desconocido</span>
+                </div>
+            </div>
+            <div id="graph" class="w-full h-[420px]"></div>
+            <div id="graph-tooltip" class="tooltip hidden"></div>
+        </section>
+
+        <!-- Table of Categories -->
+        <section class="card">
+            <div class="flex items-center justify-between">
+                <h3 class="font-semibold">Detalle por categoría</h3>
+                <button id="downloadReport" class="pill bg-brand-600 text-white hover:bg-brand-700">Descargar
+                    informe</button>
+            </div>
+            <div class="mt-4 overflow-x-auto">
+                <table class="min-w-full text-sm">
+                    <thead>
+                        <tr class="text-left text-slate-500">
+                            <th class="py-2 pr-4">Categoría</th>
+                            <th class="py-2 pr-4">Probabilidad</th>
+                            <th class="py-2 pr-4">Descripción</th>
+                        </tr>
+                    </thead>
+                    <tbody id="categoryTable"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Disclaimers -->
+        <section class="text-xs text-slate-500 leading-relaxed">
+            <p><strong>Descargo de responsabilidad:</strong> Este proyecto es una demostración educativa. Las
+                probabilidades y clasificaciones mostradas se basan en datos simulados salvo que se integre con un
+                proveedor de inteligencia on‑chain. No constituye asesoramiento de cumplimiento legal ni sustituye
+                análisis con herramientas certificadas.</p>
+        </section>
+
+        <section id="demo"></section>
+    </main>
+
+    <script>
+        // ==== Configuración de categorías (nombre + descripción) ====
+        const CATEGORIES = [
+            { key: 'child_exploitation', name: 'Child Exploitation', desc: 'Actores asociados a la explotación infantil.' },
+            { key: 'dark_market', name: 'Dark Market', desc: 'Monedas asociadas a actividades ilegales.' },
+            { key: 'dark_service', name: 'Dark Service', desc: 'Maltrato infantil, terrorismo o tráfico de drogas.' },
+            { key: 'enforcement_action', name: 'Enforcement action', desc: 'Entidad sujeta a procesos judiciales.' },
+            { key: 'fraud_exchange', name: 'Fraudulent Exchange', desc: 'Exchanges con estafas/sanciones o incautaciones.' },
+            { key: 'gambling', name: 'Gambling', desc: 'Vinculadas a juegos en línea sin licencia.' },
+            { key: 'illegal_service', name: 'Illegal Service', desc: 'Asociadas a actividades ilegales.' },
+            { key: 'mixer', name: 'Mixer', desc: 'Pasó por un mezclador (posible lavado).' },
+            { key: 'ransom', name: 'Ransom', desc: 'Obtenidas mediante extorsión/chantaje.' },
+            { key: 'sanctions', name: 'Sanctions', desc: 'Entidades sujetas a sanciones.' },
+            { key: 'scam', name: 'Scam', desc: 'Obtenidas por fraude.' },
+            { key: 'stolen', name: 'Stolen Coins', desc: 'Cripto robada.' },
+            { key: 'terror_fin', name: 'Terrorism Financing', desc: 'Asociadas a financiación del terrorismo.' },
+            { key: 'atm', name: 'Medio sospechoso: ATM', desc: 'Recibidas vía operador de ATM cripto.' },
+            { key: 'exchange_high', name: 'Exchange | High Risk', desc: 'Exchange con alto riesgo (sin KYC, vínculos delictivos, etc.).' },
+            { key: 'liquidity_pools', name: 'Liquidity Pools', desc: 'Contratos inteligentes para liquidez.' },
+            { key: 'p2p_high', name: 'P2P Exchange | High Risk', desc: 'P2P de alto riesgo (licencias/jurisdicción débiles).' },
+            { key: 'privacy_protocol', name: 'Privacy protocol', desc: 'Funciones de privacidad (p.ej., ZK) por defecto.' },
+            { key: 'unnamed_service', name: 'Unnamed Service', desc: 'Grupos no identificados con comportamiento de servicio.' },
+            { key: 'exchange', name: 'Exchange (confiable)', desc: 'Servicios con licencias y controles adecuados.' },
+            { key: 'ico', name: 'ICO', desc: 'Oferta inicial de moneda (legítima o riesgosa).' },
+            { key: 'marketplace', name: 'Marketplace', desc: 'Pagos por actividades legítimas.' },
+            { key: 'merchant', name: 'Merchant Services', desc: 'Pasarelas/procesadores de pago.' },
+            { key: 'miner', name: 'Miner', desc: 'Monedas extraídas y no reenviadas.' },
+            { key: 'other', name: 'Other', desc: 'Airdrops, venta de tokens u otros.' },
+            { key: 'p2p', name: 'P2P Exchange', desc: 'P2P con licencia válida.' },
+            { key: 'payment', name: 'Payment Management', desc: 'Servicios de pago.' },
+            { key: 'seized', name: 'Seized Assets', desc: 'Activos incautados por autoridades.' },
+            { key: 'wallet', name: 'Wallet', desc: 'Billetera en línea/custodia.' },
+        ];
+
+        // === Utilidades ===
+        const $ = (sel) => document.querySelector(sel);
+        const fmtPct = (x) => `${(x * 100).toFixed(1)}%`;
+        const isValidBTC = (addr) => /^(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,62}$/.test(addr);
+
+        // Demo generator: crea probabilidades sintéticas coherentes
+        function generateDemo(address) {
+            // Semilla simple basada en hash
+            let h = 0; for (let i = 0; i < address.length; i++) h = (h * 31 + address.charCodeAt(i)) >>> 0;
+            const rng = () => (h = (1103515245 * h + 12345) >>> 0) / 2 ** 32;
+
+            // Pesos: dar más prob a categorías legítimas y algunas de riesgo
+            const base = CATEGORIES.map((c) => ({ key: c.key, w: Math.max(0, rng() ** 1.6 - 0.05) }));
+            // Aumenta peso de algunas de riesgo según semilla
+            ['mixer', 'scam', 'exchange_high', 'privacy_protocol', 'wallet', 'exchange', 'marketplace'].forEach(k => {
+                const item = base.find(b => b.key === k); if (item) item.w += rng() * 0.6;
+            });
+            const sum = base.reduce((s, b) => s + b.w, 0) || 1;
+            const probs = base.map(b => ({ key: b.key, p: b.w / sum }));
+
+            // Métricas sintéticas
+            const risk = probs.filter(p => ['child_exploitation', 'dark_market', 'dark_service', 'fraud_exchange', 'illegal_service', 'mixer', 'ransom', 'sanctions', 'scam', 'stolen', 'terror_fin', 'p2p_high', 'exchange_high'].includes(p.key)).reduce((s, x) => s + x.p, 0);
+            const legit = probs.filter(p => ['exchange', 'merchant', 'marketplace', 'miner', 'payment', 'wallet', 'p2p', 'liquidity_pools', 'privacy_protocol', 'ico', 'other', 'seized', 'unnamed_service'].includes(p.key)).reduce((s, x) => s + x.p, 0);
+            const unknown = Math.max(0, 1 - risk - legit);
+
+            const txCount = Math.floor(5 + rng() * 200);
+            const lastSeen = new Date(Date.now() - Math.floor(rng() * 100) * 24 * 3600 * 1000);
+
+            // Grafo ficticio (vecinos + etiquetas)
+            const nodes = [{ id: address, type: risk > .35 ? 'risk' : legit > .5 ? 'legit' : 'unknown' }];
+            const edges = [];
+            const neighborCount = 10 + Math.floor(rng() * 16);
+            for (let i = 0; i < neighborCount; i++) {
+                const addr = (rng() < .5 ? 'bc1q' : '1') + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 10);
+                const ctg = probs[Math.floor(rng() * probs.length)];
+                const t = ['child_exploitation', 'dark_market', 'dark_service', 'fraud_exchange', 'illegal_service', 'mixer', 'ransom', 'sanctions', 'scam', 'stolen', 'terror_fin', 'p2p_high', 'exchange_high'].includes(ctg.key) ? 'risk' : (['exchange', 'merchant', 'marketplace', 'miner', 'payment', 'wallet', 'p2p', 'liquidity_pools', 'privacy_protocol', 'ico', 'other', 'seized', 'unnamed_service'].includes(ctg.key) ? 'legit' : 'unknown');
+                nodes.push({ id: addr, label: CATEGORIES.find(c => c.key === ctg.key)?.name || 'Desconocido', type: t });
+                edges.push({ source: address, target: addr, weight: 1 + rng() * 3 });
+            }
+
+            return { probs, risk, legit, unknown, txCount, lastSeen, graph: { nodes, edges } };
+        }
+
+        // Render UI helpers
+        let pieChart, donutChart;
+
+        function renderSummary({ risk, legit, unknown, txCount, lastSeen }) {
+            $('#riskScore').textContent = fmtPct(risk);
+            $('#directExposure').textContent = fmtPct(risk * 0.75); // sup: parte del riesgo es exposición directa
+            $('#txCount').textContent = txCount.toString();
+            $('#lastSeen').textContent = lastSeen.toLocaleString();
+        }
+
+        function renderTable(probs) {
+            const rows = probs
+                .sort((a, b) => b.p - a.p)
+                .map(({ key, p }) => {
+                    const meta = CATEGORIES.find(c => c.key === key);
+                    return `<tr class="border-b last:border-0">
+            <td class="py-2 pr-4 font-medium">${meta?.name || key}</td>
+            <td class="py-2 pr-4">${fmtPct(p)}</td>
+            <td class="py-2 pr-4 text-slate-500">${meta?.desc || ''}</td>
+          </tr>`
+                }).join('');
+            $('#categoryTable').innerHTML = rows;
+        }
+
+        function renderPie(probs) {
+            const top = probs.slice().sort((a, b) => b.p - a.p).slice(0, 8);
+            const labels = top.map(x => CATEGORIES.find(c => c.key === x.key)?.name || x.key);
+            const data = top.map(x => +(x.p * 100).toFixed(2));
+            const ctx = document.getElementById('pieChart');
+            if (pieChart) pieChart.destroy();
+            pieChart = new Chart(ctx, {
+                type: 'pie',
+                data: { labels, datasets: [{ data }] },
+                options: { plugins: { legend: { position: 'bottom' } } }
+            });
+        }
+
+        function renderDonut({ risk, legit, unknown }) {
+            const ctx = document.getElementById('donutChart');
+            if (donutChart) donutChart.destroy();
+            donutChart = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: ['Riesgo', 'Legítimo', 'Desconocido'],
+                    datasets: [{ data: [+(risk * 100).toFixed(2), +(legit * 100).toFixed(2), +(unknown * 100).toFixed(2)] }]
+                },
+                options: { cutout: '60%', plugins: { legend: { position: 'bottom' } } }
+            });
+        }
+
+        function renderGraph(graph) {
+            const el = d3.select('#graph');
+            el.selectAll('*').remove();
+            const width = el.node().clientWidth; const height = el.node().clientHeight;
+            const svg = el.append('svg').attr('width', width).attr('height', height);
+
+            const color = (t) => t === 'risk' ? '#ef4444' : t === 'legit' ? '#10b981' : '#94a3b8';
+            const radius = (t) => t === 'risk' ? 8 : t === 'legit' ? 7 : 6;
+
+            const sim = d3.forceSimulation(graph.nodes)
+                .force('link', d3.forceLink(graph.edges).id(d => d.id).distance(80))
+                .force('charge', d3.forceManyBody().strength(-140))
+                .force('center', d3.forceCenter(width / 2, height / 2))
+                .force('collision', d3.forceCollide().radius(d => radius(d.type) + 4));
+
+            const link = svg.append('g').attr('stroke', '#cbd5e1').attr('stroke-opacity', 0.6)
+                .selectAll('line').data(graph.edges).enter().append('line').attr('stroke-width', d => Math.sqrt(d.weight));
+
+            const node = svg.append('g').selectAll('circle').data(graph.nodes).enter().append('circle')
+                .attr('r', d => radius(d.type)).attr('fill', d => color(d.type)).attr('stroke', '#0f172a').attr('stroke-width', 0.6)
+                .call(d3.drag()
+                    .on('start', dragstarted)
+                    .on('drag', dragged)
+                    .on('end', dragended));
+
+            const tooltip = d3.select('#graph-tooltip');
+            node.on('mouseover', (event, d) => {
+                tooltip.classed('hidden', false).html(`<strong>${d.id.slice(0, 10)}…</strong><br>${d.label || 'Nodo'}`)
+                    .style('left', (event.pageX + 12) + 'px').style('top', (event.pageY - 28) + 'px');
+            }).on('mousemove', (event) => {
+                tooltip.style('left', (event.pageX + 12) + 'px').style('top', (event.pageY - 28) + 'px');
+            }).on('mouseout', () => tooltip.classed('hidden', true));
+
+            sim.on('tick', () => {
+                link.attr('x1', d => d.source.x).attr('y1', d => d.source.y).attr('x2', d => d.target.x).attr('y2', d => d.target.y);
+                node.attr('cx', d => d.x).attr('cy', d => d.y);
+            });
+
+            function dragstarted(event, d) { if (!event.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; }
+            function dragged(event, d) { d.fx = event.x; d.fy = event.y; }
+            function dragended(event, d) { if (!event.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }
+        }
+
+        // Exportar informe simple (CSV)
+        function downloadCSV(address, probs) {
+            const header = 'address,category,probability\n';
+            const rows = probs.map(p => `${address},"${CATEGORIES.find(c => c.key === p.key)?.name}",${(p.p).toFixed(6)}`).join('\n');
+            const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = `reporte_riesgo_${address.slice(0, 8)}.csv`; document.body.appendChild(a); a.click(); a.remove();
+        }
+
+        // Render pipeline principal
+        function runAnalysis(address, data) {
+            renderSummary(data);
+            renderPie(data.probs);
+            renderDonut(data);
+            renderGraph(data.graph);
+            renderTable(data.probs);
+            $('#downloadReport').onclick = () => downloadCSV(address, data.probs);
+        }
+
+        // Integración con proveedores (stub)
+        // Reemplaza la siguiente función para conectar tu backend o un proveedor de inteligencia on-chain.
+        async function analyzeWithProvider(address) {
+            // Ejemplo: aquí podrías hacer fetch a tu API: const res = await fetch('/api/analyze?address='+address)
+            // y devolver { probs: [{key:'mixer', p:0.12}, ...], risk: 0.32, legit: 0.58, unknown:0.10, txCount: 42, lastSeen: new Date(), graph:{nodes:[],edges:[]} }
+            // Mientras tanto, usamos la demo sintética.
+            return generateDemo(address);
+        }
+
+        // Eventos UI
+        document.getElementById('scan-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const address = $('#btcAddress').value.trim();
+            if (!isValidBTC(address)) { alert('Introduce una dirección BTC válida.'); return; }
+            toggleBusy(true);
+            try {
+                const data = await analyzeWithProvider(address);
+                runAnalysis(address, data);
+            } catch (err) { console.error(err); alert('Error al analizar la dirección.'); }
+            finally { toggleBusy(false); }
+        });
+
+        $('#demoBtn').addEventListener('click', () => {
+            const example = 'bc1qsampleaddress9x3r7vt';
+            $('#btcAddress').value = example;
+            const data = generateDemo(example);
+            runAnalysis(example, data);
+        });
+
+        function toggleBusy(b) {
+            const btn = $('#analyzeBtn');
+            btn.disabled = b; btn.textContent = b ? 'Analizando…' : 'Analizar';
+            btn.classList.toggle('opacity-60', b);
+        }
+
+        // Cargar demo inicial
+        window.addEventListener('DOMContentLoaded', () => $('#demoBtn').click());
+    </script>
+</body>
+
+</html>
